@@ -15,6 +15,14 @@
 	},
 	"compatibility_flags": [
 		"nodejs_compat"
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "learn-german",
+			"database_id": "61386520-ae65-4e00-a3cd-6d74d740362e",
+			"migrations_dir": "./worker/db/migrations"
+		}
 	]
 	/**
 	 * Smart Placement
