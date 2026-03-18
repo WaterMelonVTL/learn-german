@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { AuthUser } from "../types";
 
 const encoder = new TextEncoder();
+const PBKDF2_ITERATIONS = 100000;
 
 export const hashPassword = async (password: string) => {
 	const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -16,7 +17,7 @@ export const hashPassword = async (password: string) => {
 		{
 			name: "PBKDF2",
 			salt,
-			iterations: 150000,
+			iterations: PBKDF2_ITERATIONS,
 			hash: "SHA-256",
 		},
 		key,
@@ -43,7 +44,7 @@ export const verifyPassword = async (password: string, stored: string) => {
 		{
 			name: "PBKDF2",
 			salt,
-			iterations: 150000,
+			iterations: PBKDF2_ITERATIONS,
 			hash: "SHA-256",
 		},
 		key,
