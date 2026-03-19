@@ -4,8 +4,10 @@ import { marked } from "marked";
 import api from "../api";
 import AnswerActions from "../components/practice/AnswerActions";
 import PracticeHeader from "../components/practice/PracticeHeader";
+import SentenceChatPanel from "../components/practice/SentenceChatPanel";
 import SentenceSection from "../components/practice/SentenceSection";
 import WordCard from "../components/practice/WordCard";
+import { useChatLayout } from "../components/ChatLayoutContext";
 
 type Direction = "de->fr" | "fr->de";
 
@@ -241,6 +243,10 @@ const normalizeAnswer = (value: string) => {
 		.replace(/\s+/g, " ");
 };
 
+const normalizeSentenceAnswer = (value: string) => {
+	return normalizeAnswer(value).replace(/[^\p{L}\p{N},]+/gu, "");
+};
+
 const getEditDistance = (a: string, b: string) => {
 	if (a === b) {
 		return 0;
@@ -290,15 +296,34 @@ const isExactMatch = (rawAnswer: string, rawExpected: string) => {
 	return normalizeAnswer(rawAnswer) === normalizeAnswer(rawExpected);
 };
 
-const getClosestMatch = (rawAnswer: string, expectedList: string[]) => {
+const isSentenceCloseEnough = (rawAnswer: string, rawExpected: string) => {
+	const answer = normalizeSentenceAnswer(rawAnswer);
+	const expected = normalizeSentenceAnswer(rawExpected);
+	if (answer === expected) {
+		return true;
+	}
+	if (!answer || !expected) {
+		return false;
+	}
+	const distance = getEditDistance(answer, expected);
+	const maxLen = Math.max(answer.length, expected.length);
+	const allowedDistance = maxLen <= 12 ? 1 : 2;
+	return distance <= allowedDistance;
+};
+
+const isSentenceExactMatch = (rawAnswer: string, rawExpected: string) => {
+	return normalizeSentenceAnswer(rawAnswer) === normalizeSentenceAnswer(rawExpected);
+};
+
+const getSentenceClosestMatch = (rawAnswer: string, expectedList: string[]) => {
 	if (expectedList.length === 0) {
 		return "";
 	}
-	const normalizedAnswer = normalizeAnswer(rawAnswer);
+	const normalizedAnswer = normalizeSentenceAnswer(rawAnswer);
 	let best = expectedList[0];
-	let bestDistance = getEditDistance(normalizeAnswer(best), normalizedAnswer);
+	let bestDistance = getEditDistance(normalizeSentenceAnswer(best), normalizedAnswer);
 	for (const option of expectedList.slice(1)) {
-		const distance = getEditDistance(normalizeAnswer(option), normalizedAnswer);
+		const distance = getEditDistance(normalizeSentenceAnswer(option), normalizedAnswer);
 		if (distance < bestDistance) {
 			bestDistance = distance;
 			best = option;
@@ -308,15 +333,15 @@ const getClosestMatch = (rawAnswer: string, expectedList: string[]) => {
 };
 
 const evaluateSentenceAnswer = (rawAnswer: string, expectedList: string[]) => {
-	const exactMatch = expectedList.find((item) => isExactMatch(rawAnswer, item));
+	const exactMatch = expectedList.find((item) => isSentenceExactMatch(rawAnswer, item));
 	if (exactMatch) {
 		return { status: "correct" as const, closest: exactMatch };
 	}
-	const closeMatches = expectedList.filter((item) => isCloseEnough(rawAnswer, item));
+	const closeMatches = expectedList.filter((item) => isSentenceCloseEnough(rawAnswer, item));
 	if (closeMatches.length > 0) {
-		return { status: "typo" as const, closest: getClosestMatch(rawAnswer, closeMatches) };
+		return { status: "typo" as const, closest: getSentenceClosestMatch(rawAnswer, closeMatches) };
 	}
-	return { status: "wrong" as const, closest: getClosestMatch(rawAnswer, expectedList) };
+	return { status: "wrong" as const, closest: getSentenceClosestMatch(rawAnswer, expectedList) };
 };
 
 const normalizeToken = (value: string) => {
@@ -326,12 +351,20 @@ const normalizeToken = (value: string) => {
 		.replace(/[^\p{L}\p{N}]+$/gu, "");
 };
 
+const extractTokenWords = (value: string) => {
+	return value
+		.split(/\s+/)
+		.map((part) => normalizeToken(part))
+		.filter((part) => part.length > 0);
+};
+
 const renderMarkdown = (value: string) => {
 	const raw = marked.parse(value, { breaks: true }) as string;
 	return DOMPurify.sanitize(raw);
 };
 
 const PracticePage = ({ token }: PracticePageProps) => {
+	const { isChatOpen, setChatOpen } = useChatLayout();
 	const [words, setWords] = useState<Word[]>([]);
 	const [wordStats, setWordStats] = useState<Record<number, WordStats>>({});
 	const [current, setCurrent] = useState<Word | null>(null);
@@ -455,14 +488,9 @@ const PracticePage = ({ token }: PracticePageProps) => {
 		setSentenceLoading(false);
 		setSentenceError("");
 		setSentenceExplainLoading(false);
-		setSentenceExplanation(null);
 		setSentenceExplainError("");
 		setSentenceHoveredIndex(null);
 		setSentenceActiveIndex(null);
-		setChatMessages([]);
-		setChatInput("");
-		setChatLoading(false);
-		setChatError("");
 	}, []);
 
 	const handleSentenceActiveToggle = useCallback((index: number) => {
@@ -609,7 +637,6 @@ const PracticePage = ({ token }: PracticePageProps) => {
 		setSentenceMeta(null);
 		setSentenceAnswer("");
 		setSentenceFeedback({ status: "idle" });
-		setSentenceExplanation(null);
 		setSentenceExplainError("");
 		setSentenceHoveredIndex(null);
 		setSentenceActiveIndex(null);
@@ -650,18 +677,25 @@ const PracticePage = ({ token }: PracticePageProps) => {
 			return;
 		}
 		const lang = "fr";
+		const sourceLang = direction === "de->fr" ? "de" : "fr";
+		const targetLang = direction === "de->fr" ? "fr" : "de";
+		setChatOpen(true);
 		setSentenceExplainLoading(true);
 		setSentenceExplainError("");
+		setChatError("");
 		try {
 			const response = await api.post<AiExplainResponse>("/ai/explain", {
 				input: sentenceAnswer,
 				expected,
 				lang,
+				explanationLanguage: lang,
+				sourceLang,
+				targetLang,
+				originalSentence: sentenceCard.sentence,
 			});
 			setSentenceExplanation(response.explanation);
 			setChatMessages([{ role: "assistant", content: response.explanation }]);
 			setChatInput("");
-			setChatError("");
 		} catch (err) {
 			setSentenceExplainError((err as Error).message);
 		} finally {
@@ -739,14 +773,43 @@ const PracticePage = ({ token }: PracticePageProps) => {
 		}
 		return sentenceCard.sentence.split(/\s+/).filter((token) => token.length > 0);
 	}, [sentenceCard?.sentence]);
-	const sentenceWordMap = useMemo(() => {
-		if (!sentenceCard?.words) {
-			return new Map<string, string>();
+	const sentenceTokenData = useMemo(() => {
+		const tokens = sentenceTokens;
+		const translations = tokens.map(() => new Set<string>());
+		const relatedIndices = tokens.map(() => new Set<number>());
+		const normalizedSentence = tokens.map((token) => normalizeToken(token));
+		if (!sentenceCard?.words || tokens.length === 0) {
+			return {
+				translations: translations.map((set) => Array.from(set)),
+				relatedIndices: relatedIndices.map((set) => Array.from(set)),
+			};
 		}
-		return new Map(
-			Object.entries(sentenceCard.words).map(([key, value]) => [normalizeToken(key), value])
-		);
-	}, [sentenceCard?.words]);
+
+		Object.entries(sentenceCard.words).forEach(([tokenText, translationText]) => {
+			const tokenWords = extractTokenWords(tokenText);
+			const translationWords = extractTokenWords(translationText);
+			if (tokenWords.length === 0 && translationWords.length === 0) {
+				return;
+			}
+			const matchedIndices = normalizedSentence
+				.map((word, index) =>
+					word && (tokenWords.includes(word) || translationWords.includes(word)) ? index : -1
+				)
+				.filter((index) => index >= 0);
+			if (matchedIndices.length === 0) {
+				return;
+			}
+			matchedIndices.forEach((index) => {
+				translations[index].add(translationText);
+				matchedIndices.forEach((relatedIndex) => relatedIndices[index].add(relatedIndex));
+			});
+		});
+
+		return {
+			translations: translations.map((set) => Array.from(set)),
+			relatedIndices: relatedIndices.map((set) => Array.from(set)),
+		};
+	}, [sentenceCard?.words, sentenceTokens]);
 	const sentenceAnswerColor = sentenceFeedback.status === "typo"
 		? "text-orange-600"
 		: sentenceFeedback.status === "correct"
@@ -789,9 +852,9 @@ const PracticePage = ({ token }: PracticePageProps) => {
 
 	return (
 		<div className="space-y-6">
-			<div className="rounded-4xl bg-white/95 p-6 shadow-xl sm:p-8">
-				<PracticeHeader direction={direction} />
-				<div className="mt-6 rounded-[28px] border border-(--blue)/10 bg-(--bg) p-6">
+			<PracticeHeader />
+			<div className={`flex flex-col gap-6 ${isChatOpen ? "md:flex-row" : ""}`}>
+				<div className={`w-full ${isChatOpen ? "md:w-[80%]" : ""}`}>
 					{loading ? (
 						<p className="text-sm text-(--muted)">Chargement des mots...</p>
 					) : error ? (
@@ -842,7 +905,8 @@ const PracticePage = ({ token }: PracticePageProps) => {
 							<SentenceSection
 								sentenceError={sentenceError}
 								sentenceTokens={sentenceTokens}
-								sentenceWordMap={sentenceWordMap}
+								sentenceTokenTranslations={sentenceTokenData.translations}
+								sentenceTokenRelatedIndices={sentenceTokenData.relatedIndices}
 								sentenceMeta={sentenceMeta}
 								sentenceTranslations={sentenceTranslations}
 								sentenceHoveredIndex={sentenceHoveredIndex}
@@ -858,14 +922,6 @@ const PracticePage = ({ token }: PracticePageProps) => {
 								sentenceExplainLoading={sentenceExplainLoading}
 								onExplainSentence={handleExplainSentence}
 								sentenceExplainError={sentenceExplainError}
-								sentenceExplanation={sentenceExplanation}
-								chatMessages={chatMessages}
-								chatMessageHtml={chatMessageHtml}
-								chatInput={chatInput}
-								onChatInputChange={setChatInput}
-								onChatSubmit={handleChatSubmit}
-								chatLoading={chatLoading}
-								chatError={chatError}
 								isVisible={Boolean(sentenceCard)}
 							/>
 						</>
@@ -873,6 +929,20 @@ const PracticePage = ({ token }: PracticePageProps) => {
 						<p className="text-sm text-(--muted)">Aucun mot. Ajoute des mots pour commencer.</p>
 					)}
 				</div>
+				{isChatOpen ? (
+					<div className="w-full md:w-[520px] md:max-w-[520px]">
+						<SentenceChatPanel
+							explanation={sentenceExplanation}
+							chatMessages={chatMessages}
+							chatMessageHtml={chatMessageHtml}
+							chatInput={chatInput}
+							onChatInputChange={setChatInput}
+							onChatSubmit={handleChatSubmit}
+							chatLoading={chatLoading}
+							chatError={chatError}
+						/>
+					</div>
+				) : null}
 			</div>
 		</div>
 	);

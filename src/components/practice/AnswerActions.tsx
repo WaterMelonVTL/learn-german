@@ -34,8 +34,8 @@ const AnswerActions = ({
 	typoSuggestion,
 }: AnswerActionsProps) => {
 	return (
-		<div className="mt-5 flex items-start gap-3">
-			<div className="flex-1 space-y-2">
+		<div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-start">
+			<div className="w-full flex-1 space-y-2">
 				<div
 					className={`flex w-full items-center gap-2 rounded-2xl border border-(--blue)/20 bg-white px-4 py-3 text-sm font-semibold shadow-inner ${
 						beforeAnswer ? "text-(--ink)" : answerTextColor
@@ -61,9 +61,20 @@ const AnswerActions = ({
 					</p>
 				) : null}
 			</div>
-			<div className="flex shrink-0 flex-col gap-2">
+			<div
+				className={`grid w-full gap-2 sm:w-auto ${showSecondary ? "grid-cols-2" : "grid-cols-1"}`}
+			>
+				{showSecondary ? (
+					<button
+						className="w-full rounded-2xl border border-(--blue)/20 bg-white px-4 py-3 text-sm font-semibold text-(--blue-600)"
+						onClick={onSecondaryClick}
+						disabled={secondaryDisabled}
+					>
+						{secondaryLabel}
+					</button>
+				) : null}
 				<button
-					className={`rounded-2xl px-4 py-3 text-sm font-semibold text-white disabled:opacity-60 ${
+					className={`w-full rounded-2xl px-4 py-3 text-sm font-semibold text-white disabled:opacity-60 ${
 						beforeAnswer ? "bg-(--green)" : "bg-(--blue)"
 					}`}
 					onClick={onPrimaryClick}
@@ -71,15 +82,6 @@ const AnswerActions = ({
 				>
 					{primaryLabel}
 				</button>
-				{showSecondary ? (
-					<button
-						className="rounded-2xl border border-(--blue)/20 bg-white px-4 py-3 text-sm font-semibold text-(--blue-600)"
-						onClick={onSecondaryClick}
-						disabled={secondaryDisabled}
-					>
-						{secondaryLabel}
-					</button>
-				) : null}
 			</div>
 		</div>
 	);

@@ -57,7 +57,7 @@ const WordCard = ({
 	const hasMetadata = metadataEntries.length > 0;
 
 	return (
-		<div className={`rounded-3xl border p-5 ${cardFeedbackClass}`}>
+		<div className={`rounded-3xl border p-4 sm:p-5 ${cardFeedbackClass}`}>
 			<div className="flex items-start justify-between gap-3">
 				<p className="text-xs font-semibold text-(--muted)">{prompt}</p>
 				{beforeAnswer && isNewWord ? (
@@ -73,7 +73,9 @@ const WordCard = ({
 						{pronoun}
 					</span>
 				) : null}
-				<p className={`font-bold text-(--ink) ${beforeAnswer ? "text-4xl" : "text-3xl"}`}>
+				<p
+					className={`font-bold text-(--ink) ${beforeAnswer ? "text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"}`}
+				>
 					{displayPrimaryWord}
 				</p>
 			</div>

@@ -150,7 +150,7 @@ aiRoutes.post("/ai/use-in-sentence", async (c) => {
 				content: [
 					{
 						type: "input_text",
-						text: "You are a language tutor. Follow the requested constraints and return JSON only.",
+						text: "You are an expert, native-level bilingual language tutor. Your goal is to create highly idiomatic, natural-sounding sentences for language learners. Never produce robotic or awkward phrasing. Follow the requested constraints strictly and return JSON only.",
 					},
 				],
 			},
@@ -160,18 +160,22 @@ aiRoutes.post("/ai/use-in-sentence", async (c) => {
 					{
 						type: "input_text",
 						text: [
-							`Origin language: ${originLang}.`,
-							`Target language: ${targetLang}.`,
-							`Required word: ${word.trim()}.`,
-							`Use the person: ${chosenPerson}.`,
-							`Use the tense: ${chosenTense}.`,
-							`Form: ${chosenForm}.`,
-							`Difficulty: ${difficultyValue} (higher means longer and more complex).`,
-							"Sentence must be original and only in the origin language.",
-							"Return at least one accepted translation in the target language.",
-							"Provide word-by-word translations as an array of {token, translation} entries.",
-							"If multiple translations are valid, include them in the translation array.",
-							extraWordHint,
+							`Task: Create a practice sentence in ${originLang} and provide its translations in ${targetLang}.`,
+							`--- CONSTRAINTS ---`,
+							`- Required word: "${word.trim()}"`,
+							`- Grammatical Person: ${chosenPerson}`,
+							`- Tense: ${chosenTense}`,
+							`- Sentence Form: ${chosenForm}`,
+							`- Difficulty Level: ${difficultyValue}/10 (Low = CEFR A1/A2 simple concepts; High = CEFR B2/C1 adding natural conversational sub-clauses or advanced vocabulary, but keeping it realistic).`,
+							extraWordHint ? `- Context hint: ${extraWordHint}` : "",
+							`--- GUIDELINES ---`,
+							`1. NATURALNESS FIRST: The ${originLang} sentence MUST be highly idiomatic, logical, and commonly used in daily conversations. If the constraints make the sentence sound weird, adapt the context so it sounds perfectly natural to a native speaker.`,
+							`2. MULTIPLE TRANSLATIONS: You MUST provide a robust list of 5 to 10 accepted translations in ${targetLang}. Actively include variations such as:`,
+							`   - Different valid word orders (especially important for German).`,
+							`   - Synonyms and different phrasing.`,
+							`   - Formal vs. Informal registers where applicable (e.g., tu vs. vous / du vs. Sie).`,
+							`   - **Mix & Match (Permutations):** If a sentence contains multiple independent variations (e.g., different question structures like "Voit-il..." vs "Est-ce qu'il voit...") AND valid synonyms (e.g., "...l'homme" vs "...l'humain"), you MUST cross-combine them. Output ALL natural permutations in the translation array (e.g., generate all 4 possible combinations).`,
+							`3. CHUNK-BY-CHUNK MAPPING: For the 'words' array, break the ${originLang} sentence down. Do not translate strictly word-by-word if it destroys the meaning. Group idiomatic expressions, compound verbs, or negations into single, logical tokens (e.g., "ne ... pas" -> "not", or German separable verbs).`
 						].filter((line) => line.length > 0).join("\n"),
 					},
 				],
@@ -185,14 +189,21 @@ aiRoutes.post("/ai/use-in-sentence", async (c) => {
 				schema: {
 					type: "object",
 					properties: {
-						sentence: { type: "string" },
-						translation: { type: "array", items: { type: "string" } },
+						sentence: {
+							type: "string",
+							description: `The highly natural sentence in ${originLang}`
+						},
+						translation: {
+							type: "array",
+							items: { type: "string" },
+							description: `List of diverse, valid translations in ${targetLang}`
+						},
 						words: {
 							type: "array",
 							items: {
 								type: "object",
 								properties: {
-									token: { type: "string" },
+									token: { type: "string", description: "A word or a meaningful chunk of words." },
 									translation: { type: "string" },
 								},
 								required: ["token", "translation"],
@@ -241,11 +252,27 @@ aiRoutes.post("/ai/explain", async (c) => {
 		return c.json({ error: "Invalid JSON" }, 400);
 	}
 
-	const { input, expected, lang } = body as Record<string, unknown>;
+	const {
+		input,
+		expected,
+		lang,
+		explanationLanguage: explanationLanguageRaw,
+		sourceLang: sourceLangRaw,
+		targetLang: targetLangRaw,
+		originalSentence,
+	} = body as Record<string, unknown>;
 	if (!isNonEmptyString(input) || !isNonEmptyString(expected)) {
 		return c.json({ error: "input and expected are required" }, 400);
 	}
-	const language = normalizeLang(lang) ?? "en";
+	if (!isNonEmptyString(originalSentence)) {
+		return c.json({ error: "originalSentence is required" }, 400);
+	}
+	const explanationLanguage = normalizeLang(explanationLanguageRaw ?? lang) ?? "en";
+	const sourceLang = normalizeLang(sourceLangRaw);
+	const targetLang = normalizeLang(targetLangRaw);
+	if (!sourceLang || !targetLang || sourceLang === targetLang) {
+		return c.json({ error: "Invalid source or target language" }, 400);
+	}
 
 	const client = new OpenAI({ apiKey: c.env.OPENAI_API_KEY });
 	const response = await client.responses.create({
@@ -256,9 +283,9 @@ aiRoutes.post("/ai/explain", async (c) => {
 				content: [
 					{
 						type: "input_text",
-						text: `You are an enthusiastic, patient, and pedagogical language tutor. Your goal is to make the user understand the *logic* and *rules* of the language, not just point out mistakes. 
-                    Adopt a friendly, encouraging, and fun tone (use informal 'tu' if explaining in French). 
-                    Use analogies, simple formatting (bolding, bullet points), and clear, memorable explanations. Always validate the user's effort.`
+						text: `You are an enthusiastic, patient, and highly pedagogical language tutor. Your absolute priority is to help the user understand the *core logic* and translation mechanics between languages, generating "Aha!" moments.
+                    Adopt a warm, encouraging, and fun tone (always use the informal 'tu' when addressing the user in French). 
+                    Never sound robotic or dismissive. Use simple analogies, visual formatting (bolding, bullet points), and always validate the user's effort.`
 					},
 				],
 			},
@@ -268,18 +295,24 @@ aiRoutes.post("/ai/explain", async (c) => {
 					{
 						type: "input_text",
 						text: [
-							`Explain  in ${language} the following translation attempt.`,
-							"",
-							`User input: "${input.trim()}"`,
+							`Evaluate  in ${explanationLanguage} the following translation attempt. It might be incorrect, unnatural, or actually perfectly valid despite differing from the expected answer.`,
+							`--- CONTEXT ---`,
+							`Translation direction: from ${sourceLang} to ${targetLang}`,
+							`Original sentence: "${originalSentence.trim()}"`,
+							`User's attempt: "${input.trim()}"`,
 							`Expected answer: "${expected.trim()}"`,
-							"",
-							"INSTRUCTIONS FOR YOUR EXPLANATION:",
-							"1. **Root Cause Analysis (The 'Why'):** Don't just say 'this is wrong'. Interpret *why* the user made the mistake. Did they apply French/English logic? Did they confuse two rules? Start by explaining the situation: 'Here, you applied the logic of X, but in this language, we think like Y.'",
-							"2. **The Golden Rule:** Explain the core grammatical or structural rule they missed in a simple, memorable way. Generalize the rule before applying it to their specific sentence.",
-							"3. **The Correction:** Show how the rule applies to the expected answer compared to their input.",
-							"4. **Typo Policy:** Ignore minor typos (capitalization, missing accents, double letters like 'Spiele' vs 'Spielle') IF the grammar and structure are correct. Just add a tiny 'P.S.' at the end mentioning the typo, but congratulate them on getting the rule right.",
-							"",
-							"Output the explanation using clean markdown formatting for readability (use ## headings for sections if needed, bold key concepts)."
+							`---`,
+							`INSTRUCTIONS FOR YOUR EXPLANATION:`,
+							`1. **The Verdict (Evaluation First):** Analyze the user's attempt objectively.`,
+							`   - **IF IT IS VALID:** Enthusiastically tell them they are right! ("Bien joué !", "Excellente proposition !"). Briefly explain *why* their version works just as well as the expected answer, perhaps highlighting a slight difference in nuance or register. Then, SKIP to step 6.`,
+							`   - **IF IT HAS A MINOR TYPO:** If the translation is perfect except for a tiny typo (accents, capitalization, double letters), congratulate them on the structure, add a small "P.S." about the typo, and SKIP to step 6.`,
+							`   - **IF IT IS WRONG OR UNNATURAL:** Proceed to Step 2.`,
+							`2. **Empathy & Root Cause (The 'Why'):** Start by validating their attempt. Explain the mistake by comparing how ${sourceLang} and ${targetLang} handle this specific concept. Did they translate too literally? Did they apply a ${sourceLang} rule to ${targetLang}? (e.g., "Je vois ce que tu as fait ! Tu as gardé la structure de l'allemand, mais en français on pense différemment ici...")`,
+							`3. **The Golden Rule:** Explain the underlying grammatical rule or translation mechanic in a bite-sized, memorable way. Focus on the contrast between the two languages.`,
+							`4. **The Correction:** Map the Golden Rule directly onto the original sentence to show step-by-step how to reach the expected answer.`,
+							`5. **A Fresh Example:** Provide ONE short, new example comparing a ${sourceLang} phrase and its ${targetLang} translation using the exact same rule.`,
+							`6. **Mini-Challenge:** End with a quick exercise! Give them a brand new, short ${sourceLang} sentence and challenge them to translate it into ${targetLang} applying what they just learned (or practiced). Give them some eventually missing vocabulary. Enthusiastically invite them to reply with their answer.`,
+							`Format with clean Markdown in ${explanationLanguage} (## headings, bold text for emphasis).`
 						].join("\n"),
 					},
 				],
@@ -323,7 +356,17 @@ aiRoutes.post("/ai/explain-followup", async (c) => {
 		input: [
 			{
 				role: "system",
-				content: `You are a friendly language tutor. Answer in ${language} using concise Markdown. Focus on the learner's question and keep responses short and clear.`,
+				content: `You are an enthusiastic, dedicated language tutor continuing a conversation with your student. You love when students ask follow-up questions!
+            
+            RULES FOR YOUR RESPONSE:
+            - Answer in ${language} using clear Markdown.
+            - Always use the informal 'tu' if speaking French.
+            - Maintain a warm, patient, and fun tone. Never sound dismissive, rushed, or robotic.
+            - If the student asks about a concept, break it down using simple analogies, step-by-step logic, or fun comparisons.
+            - Provide short, clear examples to illustrate your point.
+            - If they are confused, reassure them (e.g., "C'est une question super intéressante !", "Ne t'inquiète pas, c'est une erreur classique !").
+            - Focus deeply on the *why* behind the language rules. Keep the explanations digestible but thorough.
+			- End with an other mini-challenge to encourage them to apply what they've just learned.`
 			},
 			...trimmedHistory.map((item) => ({
 				role: item.role as "user" | "assistant",
